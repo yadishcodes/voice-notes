@@ -40,6 +40,14 @@ const searchInput = $<HTMLInputElement>("#search");
 const listEl = $<HTMLUListElement>("#notes");
 const emptyEl = $<HTMLParagraphElement>("#empty");
 const statusEl = $<HTMLParagraphElement>("#status");
+const composerEl = $<HTMLElement>("#composer");
+const settingsToggle = $<HTMLButtonElement>("#settings-toggle");
+const settingsPanel = $<HTMLElement>("#settings-panel");
+const settingsClose = $<HTMLButtonElement>("#settings-close");
+const settingsBackdrop = $<HTMLDivElement>("#settings-backdrop");
+const themeToggle = $<HTMLInputElement>("#theme-toggle");
+
+const THEME_KEY = "voice-notes/theme";
 
 // --- transcript draft state ---
 let committed = "";
@@ -62,7 +70,8 @@ function renderTranscript(): void {
   transcriptEl.classList.toggle("placeholder", text === "");
   transcriptEl.textContent = text || "Press “Record” and start speaking…";
   saveBtn.disabled = text === "";
-  clearBtn.disabled = text === "";
+  // Clear doubles as "cancel/close" for the composer, so keep it enabled.
+  clearBtn.disabled = false;
 }
 
 function setStatus(msg: string, isError = false): void {
@@ -79,8 +88,17 @@ function markDirty(): void {
   dirty = true;
 }
 
+function showComposer(): void {
+  composerEl.hidden = false;
+}
+
+function hideComposer(): void {
+  composerEl.hidden = true;
+}
+
 // --- recording ---
 function startListening(): void {
+  showComposer();
   recognizer = createRecognizer({
     onResult: (text, isFinal) => {
       if (isFinal) {
@@ -159,9 +177,9 @@ function saveDraft(): void {
   if (!note) return;
   if (listening) stopListening();
   resetDraft();
+  hideComposer();
   markDirty();
   render();
-  setStatus("Saved.");
 }
 
 // --- export / import ---
@@ -310,6 +328,7 @@ saveBtn.addEventListener("click", saveDraft);
 clearBtn.addEventListener("click", () => {
   if (listening) stopListening();
   resetDraft();
+  hideComposer();
 });
 exportBtn.addEventListener("click", downloadMarkdown);
 importInput.addEventListener("change", () => {
@@ -333,6 +352,36 @@ resumeBtn.addEventListener("click", () => {
 });
 searchInput.addEventListener("input", render);
 
+// --- settings drawer ---
+function openSettings(): void {
+  settingsPanel.hidden = false;
+  settingsBackdrop.hidden = false;
+}
+
+function closeSettings(): void {
+  settingsPanel.hidden = true;
+  settingsBackdrop.hidden = true;
+}
+
+settingsToggle.addEventListener("click", openSettings);
+settingsClose.addEventListener("click", closeSettings);
+settingsBackdrop.addEventListener("click", closeSettings);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !settingsPanel.hidden) closeSettings();
+});
+
+// --- theme ---
+function applyTheme(theme: "light" | "dark"): void {
+  document.documentElement.dataset.theme = theme;
+  themeToggle.checked = theme === "dark";
+}
+
+themeToggle.addEventListener("change", () => {
+  const theme = themeToggle.checked ? "dark" : "light";
+  applyTheme(theme);
+  localStorage.setItem(THEME_KEY, theme);
+});
+
 // Native quit guard: nudge to export when there are unsaved-to-file changes.
 window.addEventListener("beforeunload", (e) => {
   if (dirty) {
@@ -342,9 +391,21 @@ window.addEventListener("beforeunload", (e) => {
 });
 
 // --- startup ---
+function initTheme(): void {
+  const saved = localStorage.getItem(THEME_KEY);
+  if (saved === "dark" || saved === "light") {
+    applyTheme(saved);
+    return;
+  }
+  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  applyTheme(prefersDark ? "dark" : "light");
+}
+initTheme();
+
 if (!isSpeechSupported()) {
   recordBtn.disabled = true;
-  setStatus("Voice input isn't supported here — try Chrome, Edge, or Safari.");
+  showComposer();
+  setStatus("Voice input isn't supported here — try Chrome, Edge, or Safari.", true);
 }
 
 async function initAutoSave(): Promise<void> {
