@@ -26,10 +26,19 @@ describe("exporter", () => {
     expect(parsed.map((n) => n.id)).toEqual(["x", "y"]);
   });
 
-  it("falls back to one note per block for plain Markdown", () => {
-    const plain = "# My notes\n\nfirst note\n\n---\n\nsecond note\n";
+  it("preserves '#' and '---' lines inside note text (no data loss)", () => {
+    const notes: Note[] = [
+      { id: "a", text: "# Shopping list\n- milk\n- eggs", createdAt: 1, updatedAt: 1 },
+      { id: "b", text: "before\n---\nafter", createdAt: 2, updatedAt: 2 },
+    ];
+    const md = notesToMarkdown(notes, 0);
+    expect(markdownToNotes(md, counterDeps())).toEqual(notes);
+  });
+
+  it("falls back to one note per block for plain Markdown, keeping headings", () => {
+    const plain = "## Groceries\nmilk, eggs\n\n---\n\nsecond note\n";
     const parsed = markdownToNotes(plain, counterDeps());
-    expect(parsed.map((n) => n.text)).toEqual(["first note", "second note"]);
+    expect(parsed.map((n) => n.text)).toEqual(["## Groceries\nmilk, eggs", "second note"]);
     expect(parsed.map((n) => n.id)).toEqual(["gen-1", "gen-2"]);
     expect(parsed[0]?.createdAt).toBe(100);
   });

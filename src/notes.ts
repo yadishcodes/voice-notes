@@ -64,46 +64,52 @@ function write(storage: StorageLike, notes: Note[]): void {
 }
 
 export class NotesStore {
+  // Parsed notes cached in memory. This store is the only writer, so the cache
+  // stays consistent without invalidation, sparing a JSON.parse on every
+  // search keystroke and every re-render.
+  private cache: Note[] | null = null;
+
   constructor(private readonly deps: StoreDeps) {}
+
+  private loadAll(): Note[] {
+    if (this.cache === null) this.cache = read(this.deps.storage);
+    return this.cache;
+  }
+
+  private persist(notes: Note[]): void {
+    write(this.deps.storage, notes); // may throw; cache stays unchanged on failure
+    this.cache = notes;
+  }
 
   /** Notes, newest first. */
   list(): Note[] {
-    return read(this.deps.storage).sort((a, b) => b.createdAt - a.createdAt);
+    return [...this.loadAll()].sort((a, b) => b.createdAt - a.createdAt);
   }
 
   add(text: string): Note | undefined {
     const trimmed = text.trim();
     if (!trimmed) return undefined;
     const ts = this.deps.now();
-    const note: Note = {
-      id: this.deps.uid(),
-      text: trimmed,
-      createdAt: ts,
-      updatedAt: ts,
-    };
-    const notes = read(this.deps.storage);
-    notes.push(note);
-    write(this.deps.storage, notes);
+    const note: Note = { id: this.deps.uid(), text: trimmed, createdAt: ts, updatedAt: ts };
+    this.persist([...this.loadAll(), note]);
     return note;
   }
 
   update(id: string, text: string): Note | undefined {
     const trimmed = text.trim();
     if (!trimmed) return undefined;
-    const notes = read(this.deps.storage);
-    const note = notes.find((n) => n.id === id);
-    if (!note) return undefined;
-    note.text = trimmed;
-    note.updatedAt = this.deps.now();
-    write(this.deps.storage, notes);
-    return note;
+    const existing = this.loadAll().find((n) => n.id === id);
+    if (!existing) return undefined;
+    const updated: Note = { ...existing, text: trimmed, updatedAt: this.deps.now() };
+    this.persist(this.loadAll().map((n) => (n.id === id ? updated : n)));
+    return updated;
   }
 
   remove(id: string): boolean {
-    const notes = read(this.deps.storage);
+    const notes = this.loadAll();
     const next = notes.filter((n) => n.id !== id);
     if (next.length === notes.length) return false;
-    write(this.deps.storage, next);
+    this.persist(next);
     return true;
   }
 
@@ -112,7 +118,7 @@ export class NotesStore {
    * existing ids are overwritten only by a strictly newer `updatedAt`.
    */
   merge(incoming: Note[]): { added: number; updated: number } {
-    const byId = new Map(read(this.deps.storage).map((n) => [n.id, n]));
+    const byId = new Map(this.loadAll().map((n) => [n.id, n]));
     let added = 0;
     let updated = 0;
     for (const note of incoming) {
@@ -125,7 +131,7 @@ export class NotesStore {
         updated++;
       }
     }
-    write(this.deps.storage, [...byId.values()]);
+    this.persist([...byId.values()]);
     return { added, updated };
   }
 

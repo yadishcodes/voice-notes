@@ -1,10 +1,14 @@
 // Pure, browser-free conversion between notes and Markdown.
-// Metadata (id + timestamps) rides in HTML comments so exports stay readable
-// Markdown but still round-trip losslessly. See exporter.test.ts.
+// Each note's id + timestamps ride in a single HTML comment that acts as the
+// sole record delimiter. Bodies are captured verbatim between delimiters, so
+// note text may contain '#', '---', or anything else without being mangled.
+// See exporter.test.ts.
 
 import type { Note } from "./notes";
 
-const META_RE = /<!--\s*id:\s*(\S+)\s+createdAt:\s*(\d+)\s+updatedAt:\s*(\d+)\s*-->/;
+// Anchored to a full line so a stray '<!--' inside note text can't be mistaken
+// for a record boundary.
+const META_RE = /^<!--\s*id:\s*(\S+)\s+createdAt:\s*(\d+)\s+updatedAt:\s*(\d+)\s*-->$/;
 
 export interface ParseDeps {
   now: () => number;
@@ -20,18 +24,18 @@ export function notesToMarkdown(notes: Note[], generatedAt: number): string {
   ].join("\n");
 
   const blocks = notes.map((n) => {
-    const heading = `## ${new Date(n.createdAt).toLocaleString()}`;
     const meta = `<!-- id: ${n.id} createdAt: ${n.createdAt} updatedAt: ${n.updatedAt} -->`;
-    return [heading, meta, "", n.text, ""].join("\n");
+    return `${meta}\n${n.text}`;
   });
 
-  return `${header}${blocks.join("\n---\n\n")}\n`;
+  return `${header}${blocks.join("\n\n")}\n`;
 }
 
 /**
- * Parse Markdown back into notes. Our own exports round-trip exactly (metadata
- * comments are honored). Hand-written Markdown with no metadata falls back to
- * one note per `---`-separated block, with fresh ids/timestamps.
+ * Parse Markdown back into notes. Our own exports round-trip exactly (the
+ * metadata comment delimits each note; the body in between is verbatim).
+ * Hand-written Markdown with no metadata falls back to one note per
+ * `---`-separated block, with fresh ids/timestamps.
  */
 export function markdownToNotes(md: string, deps: ParseDeps): Note[] {
   const notes: Note[] = [];
@@ -53,20 +57,11 @@ export function markdownToNotes(md: string, deps: ParseDeps): Note[] {
       const [, id, createdAt, updatedAt] = m;
       if (!id || !createdAt || !updatedAt) continue;
       flush();
-      current = {
-        id,
-        text: "",
-        createdAt: Number(createdAt),
-        updatedAt: Number(updatedAt),
-      };
+      current = { id, text: "", createdAt: Number(createdAt), updatedAt: Number(updatedAt) };
       continue;
     }
-    // Skip structural lines (the cosmetic `## heading` and `---` separator);
-    // everything else between metadata comments is note body.
-    if (current) {
-      const t = line.trim();
-      if (t !== "---" && !t.startsWith("#")) body.push(line);
-    }
+    // Everything between metadata comments is note body, captured verbatim.
+    if (current) body.push(line);
   }
   flush();
 
@@ -77,14 +72,7 @@ export function markdownToNotes(md: string, deps: ParseDeps): Note[] {
 function parsePlain(md: string, deps: ParseDeps): Note[] {
   const notes: Note[] = [];
   for (const chunk of md.split(/^\s*---\s*$/m)) {
-    const text = chunk
-      .split(/\r?\n/)
-      .filter((l) => {
-        const t = l.trim();
-        return t !== "" && !t.startsWith("#") && !t.startsWith("<!--");
-      })
-      .join("\n")
-      .trim();
+    const text = chunk.trim();
     if (!text) continue;
     const ts = deps.now();
     notes.push({ id: deps.uid(), text, createdAt: ts, updatedAt: ts });
