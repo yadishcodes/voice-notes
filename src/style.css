@@ -75,6 +75,12 @@ main {
   gap: 1.25rem;
 }
 
+/* Author `display` on main/.fab overrides the UA [hidden] rule, so restore it. */
+main[hidden],
+.fab[hidden] {
+  display: none;
+}
+
 /* --- header --- */
 .app-header {
   display: flex;
@@ -390,7 +396,7 @@ main {
 }
 
 .status.error,
-.autosave-status.error {
+.sync-status.error {
   color: var(--danger);
 }
 
@@ -476,34 +482,47 @@ main {
   cursor: pointer;
 }
 
-.autosave-status {
-  margin: 0.6rem 0 0;
+.sync-status {
+  margin: 0 0 0.75rem;
   min-height: 1.1em;
   font-size: 0.82rem;
   font-weight: 700;
   color: var(--primary);
 }
 
-select {
-  font: inherit;
-  font-weight: 700;
-  font-size: 0.9rem;
-  min-height: 44px;
-  padding: 0.4rem 0.6rem;
-  color: var(--text);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  cursor: pointer;
+/* --- identity block in settings --- */
+.user-group {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
 }
 
-select:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 
-#resume {
-  width: 100%;
+.user-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.user-name {
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.user-email {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* --- toggle switch --- */
@@ -551,6 +570,113 @@ select:disabled {
 
 .switch input:checked + .slider::before {
   transform: translateX(18px);
+}
+
+/* --- sign-in screen --- */
+.signin {
+  min-height: 100dvh;
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.75rem;
+}
+
+.signin[hidden] {
+  display: none;
+}
+
+.logo-lg {
+  width: 72px;
+  height: 72px;
+  font-size: 2.1rem;
+}
+
+.signin h1 {
+  margin: 0.5rem 0 0;
+  font-size: 2rem;
+  font-weight: 800;
+}
+
+.signin-lede {
+  margin: 0;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.signin-fineprint {
+  margin: 0.5rem 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.signin-fineprint code {
+  font-family: ui-monospace, monospace;
+}
+
+.signin-error {
+  margin: 0;
+  min-height: 1.1em;
+  font-weight: 700;
+  color: var(--danger);
+}
+
+.btn-google {
+  margin-top: 0.75rem;
+  padding: 0.8rem 1.6rem;
+  font-size: 1rem;
+  background: var(--primary);
+  color: var(--on-primary);
+  border: none;
+  border-radius: var(--radius-pill);
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.btn-google:hover:not(:disabled) {
+  background: var(--primary-strong);
+  transform: translateY(-1px);
+}
+
+.btn-google:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.app-loading {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.app-loading[hidden] {
+  display: none;
+}
+
+.auth-banner {
+  position: fixed;
+  z-index: 60;
+  top: 0;
+  left: 0;
+  right: 0;
+  border: none;
+  padding: 0.7rem 1rem;
+  background: var(--danger);
+  color: #fff;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.auth-banner[hidden] {
+  display: none;
 }
 
 /* --- accessibility --- */

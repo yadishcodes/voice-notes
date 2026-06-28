@@ -1,23 +1,23 @@
 import "./style.css";
 import {
-  type FileHandleLike,
-  ensurePermission,
-  isAutoSaveSupported,
-  pickFile,
-  recallHandle,
-  rememberHandle,
-  writeFile,
-} from "./autosave";
+  AuthCancelledError,
+  AuthExpiredError,
+  type AuthSession,
+  currentSession,
+  initAuth,
+  loadGis,
+  signIn,
+  signOut,
+} from "./auth";
+import { DriveBackend } from "./drive";
 import { markdownToNotes, notesToMarkdown } from "./exporter";
-import { type Note, NotesStore, StorageWriteError } from "./notes";
+import { type Note, NotesStore } from "./notes";
 import { type Recognizer, createRecognizer, isSpeechSupported } from "./speech";
 
 const now = () => Date.now();
 const uid = () => crypto.randomUUID();
-
-const store = new NotesStore({ storage: window.localStorage, now, uid });
-const parseDeps = { now, uid };
-const INTERVAL_KEY = "voice-notes/autosave-interval";
+const THEME_KEY = "voice-notes/theme";
+const CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ?? "";
 
 // --- element handles ---
 const $ = <T extends HTMLElement>(sel: string): T => {
@@ -26,52 +26,47 @@ const $ = <T extends HTMLElement>(sel: string): T => {
   return el;
 };
 
+const signinSection = $<HTMLElement>("#signin");
+const googleSigninBtn = $<HTMLButtonElement>("#google-signin");
+const signinError = $<HTMLParagraphElement>("#signin-error");
+const appLoading = $<HTMLDivElement>("#app-loading");
+const authBanner = $<HTMLButtonElement>("#auth-banner");
+const mainEl = $<HTMLElement>("main");
+
 const recordBtn = $<HTMLButtonElement>("#record");
 const recordLabel = $<HTMLSpanElement>(".record-label");
+const composerEl = $<HTMLElement>("#composer");
 const transcriptEl = $<HTMLDivElement>("#transcript");
 const saveBtn = $<HTMLButtonElement>("#save");
 const clearBtn = $<HTMLButtonElement>("#clear");
 const exportBtn = $<HTMLButtonElement>("#export");
 const importInput = $<HTMLInputElement>("#import");
-const intervalSelect = $<HTMLSelectElement>("#interval");
-const resumeBtn = $<HTMLButtonElement>("#resume");
-const autosaveStatus = $<HTMLParagraphElement>("#autosave-status");
 const searchInput = $<HTMLInputElement>("#search");
 const listEl = $<HTMLUListElement>("#notes");
 const emptyEl = $<HTMLParagraphElement>("#empty");
 const statusEl = $<HTMLParagraphElement>("#status");
-const composerEl = $<HTMLElement>("#composer");
+
 const settingsToggle = $<HTMLButtonElement>("#settings-toggle");
 const settingsPanel = $<HTMLElement>("#settings-panel");
 const settingsClose = $<HTMLButtonElement>("#settings-close");
 const settingsBackdrop = $<HTMLDivElement>("#settings-backdrop");
 const themeToggle = $<HTMLInputElement>("#theme-toggle");
+const signoutBtn = $<HTMLButtonElement>("#signout");
+const userName = $<HTMLDivElement>("#user-name");
+const userEmail = $<HTMLDivElement>("#user-email");
+const userAvatar = $<HTMLImageElement>("#user-avatar");
+const syncStatus = $<HTMLParagraphElement>("#sync-status");
 
-const THEME_KEY = "voice-notes/theme";
-
-// --- transcript draft state ---
+// --- state ---
+let store: NotesStore | null = null;
 let committed = "";
 let interim = "";
 let listening = false;
 let recognizer: Recognizer | null = null;
 
-// --- export/sync state ---
-// `dirty` = there are notes not yet written to the auto-save file.
-let dirty = false;
-let autosaveHandle: FileHandleLike | null = null;
-let autosaveTimer: number | null = null;
-
+// --- small helpers ---
 function draft(): string {
   return `${committed} ${interim}`.trim();
-}
-
-function renderTranscript(): void {
-  const text = draft();
-  transcriptEl.classList.toggle("placeholder", text === "");
-  transcriptEl.textContent = text || "Press “Record” and start speaking…";
-  saveBtn.disabled = text === "";
-  // Clear doubles as "cancel/close" for the composer, so keep it enabled.
-  clearBtn.disabled = false;
 }
 
 function setStatus(msg: string, isError = false): void {
@@ -79,13 +74,9 @@ function setStatus(msg: string, isError = false): void {
   statusEl.classList.toggle("error", isError);
 }
 
-function setAutosaveStatus(msg: string, isError = false): void {
-  autosaveStatus.textContent = msg;
-  autosaveStatus.classList.toggle("error", isError);
-}
-
-function markDirty(): void {
-  dirty = true;
+function setSyncStatus(msg: string, isError = false): void {
+  syncStatus.textContent = msg;
+  syncStatus.classList.toggle("error", isError);
 }
 
 function showComposer(): void {
@@ -94,6 +85,14 @@ function showComposer(): void {
 
 function hideComposer(): void {
   composerEl.hidden = true;
+}
+
+function renderTranscript(): void {
+  const text = draft();
+  transcriptEl.classList.toggle("placeholder", text === "");
+  transcriptEl.textContent = text || "Press “Record” and start speaking…";
+  saveBtn.disabled = text === "";
+  clearBtn.disabled = false; // Clear doubles as "cancel/close"
 }
 
 // --- recording ---
@@ -114,9 +113,8 @@ function startListening(): void {
       stopListening();
     },
     onEnd: () => {
-      // Chrome fires onend after a silence pause even with continuous=true.
-      // If the user hasn't pressed Stop (listening still true), resume so a
-      // long dictation isn't silently cut off mid-thought.
+      // Chrome ends on a silence pause even with continuous=true; resume if the
+      // user hasn't pressed Stop, so long dictation isn't cut off.
       if (listening) {
         try {
           recognizer?.start();
@@ -162,28 +160,18 @@ function resetDraft(): void {
 }
 
 function saveDraft(): void {
-  let note: Note | undefined;
-  try {
-    note = store.add(draft());
-  } catch (err) {
-    setStatus(
-      err instanceof StorageWriteError
-        ? "Couldn't save — browser storage is full. Export and delete some notes."
-        : "Couldn't save this note.",
-      true,
-    );
-    return;
-  }
+  if (!store) return;
+  const note = store.add(draft());
   if (!note) return;
   if (listening) stopListening();
   resetDraft();
   hideComposer();
-  markDirty();
   render();
 }
 
 // --- export / import ---
 function downloadMarkdown(): void {
+  if (!store) return;
   try {
     const md = notesToMarkdown(store.list(), now());
     const blob = new Blob([md], { type: "text/markdown" });
@@ -193,92 +181,23 @@ function downloadMarkdown(): void {
     a.download = `voice-notes-${new Date().toISOString().slice(0, 10)}.md`;
     a.click();
     URL.revokeObjectURL(url);
-    dirty = false;
-    setStatus("Exported to your downloads.");
+    setSyncStatus("Exported to your downloads.");
   } catch {
-    setStatus("Export failed.", true);
+    setSyncStatus("Export failed.", true);
   }
 }
 
 async function importMarkdown(file: File): Promise<void> {
+  if (!store) return;
   try {
-    const parsed = markdownToNotes(await file.text(), parseDeps);
+    const parsed = markdownToNotes(await file.text(), { now, uid });
     const { added, updated } = store.merge(parsed);
-    // Mark dirty for update-only imports too, or auto-save/the unload guard
-    // would let the imported edits go unwritten.
-    if (added > 0 || updated > 0) markDirty();
     render();
-    setStatus(`Imported: ${added} new, ${updated} updated.`);
-  } catch (err) {
-    setStatus(
-      err instanceof StorageWriteError
-        ? "Import failed — browser storage is full."
-        : "Import failed — couldn't read that file.",
-      true,
-    );
-  }
-}
-
-// --- auto-save to a chosen file (File System Access API) ---
-function clearTimer(): void {
-  if (autosaveTimer !== null) {
-    window.clearInterval(autosaveTimer);
-    autosaveTimer = null;
-  }
-}
-
-async function autoSaveNow(force = false): Promise<void> {
-  if (!autosaveHandle || (!dirty && !force)) return;
-  if (!(await ensurePermission(autosaveHandle))) {
-    // Re-granting file permission needs a user gesture, so surface the same
-    // Resume affordance the startup path uses rather than dying silently.
-    setAutosaveStatus("Auto-save paused — click Resume to grant file access again.", true);
-    clearTimer();
-    resumeBtn.hidden = false;
-    return;
-  }
-  try {
-    await writeFile(autosaveHandle, notesToMarkdown(store.list(), now()));
+    await store.flush(); // make the import durable before reporting
+    setSyncStatus(`Imported: ${added} new, ${updated} updated.`);
   } catch {
-    // File may have been moved/deleted or the disk is full. Don't clear `dirty`
-    // so the next tick (or a manual Export) retries; surface the failure.
-    setAutosaveStatus(
-      `Auto-save to ${autosaveHandle.name} failed — click Resume or use Export.`,
-      true,
-    );
-    clearTimer();
-    resumeBtn.hidden = false;
-    return;
+    setSyncStatus("Import failed — couldn't read that file.", true);
   }
-  dirty = false;
-  setAutosaveStatus(`Saved to ${autosaveHandle.name} at ${new Date().toLocaleTimeString()} ✓`);
-}
-
-function scheduleAutoSave(intervalMs: number): void {
-  clearTimer();
-  if (intervalMs <= 0 || !autosaveHandle) return;
-  autosaveTimer = window.setInterval(() => void autoSaveNow(), intervalMs);
-  setAutosaveStatus(`Auto-saving to ${autosaveHandle.name} every ${intervalMs / 60000} min.`);
-}
-
-async function enableAutoSave(intervalMs: number): Promise<void> {
-  if (!autosaveHandle) {
-    autosaveHandle = await pickFile("voice-notes.md");
-    if (!autosaveHandle) {
-      // User dismissed the picker: reset to Off everywhere, including the
-      // persisted preference, so a reload doesn't claim auto-save is on.
-      intervalSelect.value = "0";
-      localStorage.setItem(INTERVAL_KEY, "0");
-      setAutosaveStatus("Cancelled — no file chosen.");
-      return;
-    }
-    await rememberHandle(autosaveHandle);
-  }
-  // Persist the interval only once auto-save is actually armed.
-  localStorage.setItem(INTERVAL_KEY, String(intervalMs));
-  await autoSaveNow(true); // write immediately so the file isn't empty
-  scheduleAutoSave(intervalMs);
-  resumeBtn.hidden = true;
 }
 
 // --- notes list ---
@@ -287,12 +206,13 @@ function formatTime(ts: number): string {
 }
 
 function render(): void {
+  if (!store) return;
   const notes = store.search(searchInput.value);
   listEl.replaceChildren(...notes.map(renderNote));
   emptyEl.hidden = notes.length > 0;
   emptyEl.textContent = searchInput.value.trim()
     ? "No notes match your search."
-    : "No notes yet. Record your first one above.";
+    : "No notes yet. Tap Record to capture your first one.";
 }
 
 function renderNote(note: Note): HTMLLIElement {
@@ -312,8 +232,7 @@ function renderNote(note: Note): HTMLLIElement {
   del.className = "link-btn";
   del.textContent = "Delete";
   del.addEventListener("click", () => {
-    store.remove(note.id);
-    markDirty();
+    store?.remove(note.id);
     render();
   });
 
@@ -322,7 +241,101 @@ function renderNote(note: Note): HTMLLIElement {
   return li;
 }
 
-// --- wire up ---
+// --- auth-driven screen states ---
+function showSignIn(error = ""): void {
+  signinSection.hidden = false;
+  appLoading.hidden = true;
+  mainEl.hidden = true;
+  recordBtn.hidden = true;
+  hideComposer();
+  closeSettings();
+  signinError.textContent = error;
+}
+
+function showLoading(): void {
+  signinSection.hidden = true;
+  appLoading.hidden = false;
+  mainEl.hidden = true;
+  recordBtn.hidden = true;
+}
+
+function showApp(): void {
+  signinSection.hidden = true;
+  appLoading.hidden = true;
+  mainEl.hidden = false;
+  recordBtn.hidden = false;
+}
+
+function renderIdentity(p: AuthSession["profile"]): void {
+  userName.textContent = p.name;
+  userEmail.textContent = p.email;
+  if (p.picture) {
+    userAvatar.src = p.picture;
+    userAvatar.hidden = false;
+  } else {
+    userAvatar.hidden = true;
+  }
+}
+
+function onSaveError(err: unknown): void {
+  if (err instanceof AuthExpiredError) {
+    authBanner.hidden = false;
+    return;
+  }
+  setSyncStatus("Couldn't sync to Drive — will retry.", true);
+}
+
+async function initApp(session: AuthSession): Promise<void> {
+  store = new NotesStore({ backend: new DriveBackend(), now, uid, onSaveError });
+  renderIdentity(session.profile);
+  showLoading();
+  try {
+    await store.hydrate();
+  } catch (err) {
+    showSignIn(
+      err instanceof AuthExpiredError
+        ? "Your session expired. Please sign in again."
+        : "Couldn't load your notes from Drive.",
+    );
+    store = null;
+    return;
+  }
+  if (!isSpeechSupported()) {
+    recordBtn.disabled = true;
+    recordBtn.title = "Voice input needs Chrome, Edge, or Safari.";
+  }
+  showApp();
+  setSyncStatus("Synced with Drive ✓");
+  render();
+}
+
+// --- settings drawer ---
+function openSettings(): void {
+  settingsPanel.hidden = false;
+  settingsBackdrop.hidden = false;
+}
+
+function closeSettings(): void {
+  settingsPanel.hidden = true;
+  settingsBackdrop.hidden = true;
+}
+
+// --- theme ---
+function applyTheme(theme: "light" | "dark"): void {
+  document.documentElement.dataset.theme = theme;
+  themeToggle.checked = theme === "dark";
+}
+
+function initTheme(): void {
+  const saved = localStorage.getItem(THEME_KEY);
+  if (saved === "dark" || saved === "light") {
+    applyTheme(saved);
+    return;
+  }
+  applyTheme(window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+}
+
+// --- wire up (handlers reference `store` and guard on null) ---
 recordBtn.addEventListener("click", toggleRecording);
 saveBtn.addEventListener("click", saveDraft);
 clearBtn.addEventListener("click", () => {
@@ -336,32 +349,7 @@ importInput.addEventListener("change", () => {
   if (file) void importMarkdown(file);
   importInput.value = "";
 });
-intervalSelect.addEventListener("change", () => {
-  const ms = Number(intervalSelect.value);
-  if (ms <= 0) {
-    localStorage.setItem(INTERVAL_KEY, "0");
-    clearTimer();
-    setAutosaveStatus("Auto-save off.");
-    return;
-  }
-  // enableAutoSave persists the interval only after a file is chosen.
-  void enableAutoSave(ms);
-});
-resumeBtn.addEventListener("click", () => {
-  void enableAutoSave(Number(intervalSelect.value) || 300000);
-});
 searchInput.addEventListener("input", render);
-
-// --- settings drawer ---
-function openSettings(): void {
-  settingsPanel.hidden = false;
-  settingsBackdrop.hidden = false;
-}
-
-function closeSettings(): void {
-  settingsPanel.hidden = true;
-  settingsBackdrop.hidden = true;
-}
 
 settingsToggle.addEventListener("click", openSettings);
 settingsClose.addEventListener("click", closeSettings);
@@ -370,62 +358,70 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !settingsPanel.hidden) closeSettings();
 });
 
-// --- theme ---
-function applyTheme(theme: "light" | "dark"): void {
-  document.documentElement.dataset.theme = theme;
-  themeToggle.checked = theme === "dark";
-}
-
 themeToggle.addEventListener("change", () => {
   const theme = themeToggle.checked ? "dark" : "light";
   applyTheme(theme);
   localStorage.setItem(THEME_KEY, theme);
 });
 
-// Native quit guard: nudge to export when there are unsaved-to-file changes.
+googleSigninBtn.addEventListener("click", async () => {
+  signinError.textContent = "";
+  googleSigninBtn.disabled = true;
+  try {
+    const session = await signIn();
+    await initApp(session);
+  } catch (err) {
+    if (!(err instanceof AuthCancelledError)) {
+      showSignIn(err instanceof Error ? err.message : "Sign-in failed.");
+    }
+  } finally {
+    googleSigninBtn.disabled = false;
+  }
+});
+
+signoutBtn.addEventListener("click", async () => {
+  await store?.flush();
+  await signOut();
+  store = null;
+  showSignIn();
+});
+
+authBanner.addEventListener("click", async () => {
+  try {
+    await signIn();
+    authBanner.hidden = true;
+    await store?.flush();
+    setSyncStatus("Synced with Drive ✓");
+  } catch {
+    // stay on the banner; user can retry
+  }
+});
+
+// Flush pending Drive saves before the tab closes.
 window.addEventListener("beforeunload", (e) => {
-  if (dirty) {
+  if (store?.hasPendingSave()) {
+    void store.flush();
     e.preventDefault();
     e.returnValue = "";
   }
 });
 
 // --- startup ---
-function initTheme(): void {
-  const saved = localStorage.getItem(THEME_KEY);
-  if (saved === "dark" || saved === "light") {
-    applyTheme(saved);
-    return;
-  }
-  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  applyTheme(prefersDark ? "dark" : "light");
-}
 initTheme();
 
-if (!isSpeechSupported()) {
-  recordBtn.disabled = true;
-  showComposer();
-  setStatus("Voice input isn't supported here — try Chrome, Edge, or Safari.", true);
-}
-
-async function initAutoSave(): Promise<void> {
-  if (!isAutoSaveSupported()) {
-    intervalSelect.disabled = true;
-    setAutosaveStatus("Auto-save needs Chrome or Edge. Use Export instead.");
+(async () => {
+  if (!CLIENT_ID) {
+    googleSigninBtn.disabled = true;
+    showSignIn("App not configured — set VITE_GOOGLE_CLIENT_ID to enable sign-in.");
     return;
   }
-  const savedInterval = localStorage.getItem(INTERVAL_KEY) ?? "0";
-  intervalSelect.value = savedInterval;
-  // A remembered file can't be written to without a fresh user gesture, so
-  // offer a Resume button rather than silently failing on a timer.
-  const remembered = await recallHandle();
-  if (remembered && Number(savedInterval) > 0) {
-    autosaveHandle = remembered;
-    resumeBtn.hidden = false;
-    setAutosaveStatus(`Click Resume to auto-save to ${remembered.name}.`);
+  try {
+    await loadGis();
+    initAuth(CLIENT_ID);
+  } catch {
+    showSignIn("Couldn't load Google sign-in. Check your connection and reload.");
+    return;
   }
-}
-
-renderTranscript();
-render();
-void initAutoSave();
+  // No persisted session in the token model; require an explicit sign-in click.
+  if (!currentSession()) showSignIn();
+})();
