@@ -13,7 +13,33 @@
     />
   </head>
   <body>
-    <main>
+    <!-- Sign-in screen (shown until authenticated) -->
+    <section id="signin" class="signin">
+      <span class="logo logo-lg" aria-hidden="true">🎙️</span>
+      <h1>Voice Notes</h1>
+      <p class="signin-lede">
+        Speak a note — it's transcribed and saved straight to your own Google Drive.
+        Sign in to pick up your notes on any device.
+      </p>
+      <button id="google-signin" class="btn btn-google" type="button">
+        Sign in with Google
+      </button>
+      <p id="signin-error" class="signin-error" aria-live="polite"></p>
+      <p class="signin-fineprint">
+        Your notes live in your Drive (a single <code>voice-notes.json</code> file). We never
+        see them.
+      </p>
+    </section>
+
+    <!-- Loading state (between sign-in and notes hydration) -->
+    <div id="app-loading" class="app-loading" hidden>Loading your notes…</div>
+
+    <!-- Session-expired banner -->
+    <button id="auth-banner" class="auth-banner" type="button" hidden>
+      Session expired — tap to continue
+    </button>
+
+    <main hidden>
       <header class="app-header">
         <span class="logo" aria-hidden="true">🎙️</span>
         <div class="app-title">
@@ -47,7 +73,7 @@
     </section>
 
     <!-- Floating record button -->
-    <button id="record" class="fab" type="button" aria-label="Record a note">
+    <button id="record" class="fab" type="button" aria-label="Record a note" hidden>
       <span class="record-dot" aria-hidden="true"></span>
       <span class="record-label">Record</span>
     </button>
@@ -62,6 +88,15 @@
         </button>
       </div>
 
+      <div class="setting-group user-group">
+        <img id="user-avatar" class="avatar" alt="" hidden />
+        <div class="user-meta">
+          <div id="user-name" class="user-name"></div>
+          <div id="user-email" class="user-email"></div>
+        </div>
+        <button id="signout" class="btn btn-soft" type="button">Sign out</button>
+      </div>
+
       <div class="setting-row">
         <span>Dark mode</span>
         <label class="switch">
@@ -72,6 +107,7 @@
 
       <div class="setting-group">
         <h3>Your notes</h3>
+        <p id="sync-status" class="sync-status" aria-live="polite"></p>
         <div class="settings-actions">
           <button id="export" class="btn btn-soft" type="button">⬇ Export .md</button>
           <label class="btn btn-soft file-btn">
@@ -79,17 +115,6 @@
             <input id="import" type="file" accept=".md,.markdown,text/markdown" hidden />
           </label>
         </div>
-        <div class="setting-row">
-          <label for="interval">Auto-save to file</label>
-          <select id="interval">
-            <option value="0">Off</option>
-            <option value="60000">every 1 min</option>
-            <option value="300000">every 5 min</option>
-            <option value="900000">every 15 min</option>
-          </select>
-        </div>
-        <button id="resume" class="btn btn-soft" type="button" hidden>▶ Resume auto-save</button>
-        <p id="autosave-status" class="autosave-status" aria-live="polite"></p>
       </div>
     </aside>
 
