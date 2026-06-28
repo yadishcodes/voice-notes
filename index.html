@@ -3,32 +3,49 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#2d6a4f" />
     <title>Voice Notes</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap"
+      rel="stylesheet"
+    />
   </head>
   <body>
     <main>
-      <header>
-        <h1>🎙️ Voice Notes</h1>
-        <p class="subtitle">Speak a note — it transcribes and saves locally.</p>
+      <header class="app-header">
+        <span class="logo" aria-hidden="true">🎙️</span>
+        <div>
+          <h1>Voice Notes</h1>
+          <p class="subtitle">Speak it — it's transcribed and saved.</p>
+        </div>
       </header>
 
-      <section class="recorder">
-        <div class="controls">
-          <button id="record" type="button">● Record</button>
-          <button id="save" type="button" class="primary" disabled>Save note</button>
-          <button id="clear" type="button" disabled>Clear</button>
+      <section class="card recorder">
+        <button id="record" class="record-btn" type="button">
+          <span class="record-dot" aria-hidden="true"></span>
+          <span class="record-label">Record</span>
+        </button>
+        <div id="transcript" class="transcript placeholder">
+          Press “Record” and start speaking…
         </div>
-        <div id="transcript" class="placeholder">Press “Record” and start speaking…</div>
+        <div class="controls">
+          <button id="clear" class="btn btn-ghost" type="button" disabled>Clear</button>
+          <button id="save" class="btn btn-primary" type="button" disabled>Save note</button>
+        </div>
         <p id="status" class="status" aria-live="polite"></p>
       </section>
 
-      <section class="data-bar">
-        <button id="export" type="button">⬇ Export .md</button>
-        <label class="file-btn">
-          ⬆ Import .md
-          <input id="import" type="file" accept=".md,.markdown,text/markdown" hidden />
-        </label>
-        <span class="autosave">
+      <section class="card data-bar">
+        <div class="data-actions">
+          <button id="export" class="btn btn-soft" type="button">⬇ Export</button>
+          <label class="btn btn-soft file-btn">
+            ⬆ Import
+            <input id="import" type="file" accept=".md,.markdown,text/markdown" hidden />
+          </label>
+        </div>
+        <div class="autosave">
           <label for="interval">Auto-save to file</label>
           <select id="interval">
             <option value="0">Off</option>
@@ -36,14 +53,17 @@
             <option value="300000">every 5 min</option>
             <option value="900000">every 15 min</option>
           </select>
-          <button id="resume" type="button" hidden>▶ Resume</button>
-        </span>
+          <button id="resume" class="btn btn-soft" type="button" hidden>▶ Resume</button>
+        </div>
         <p id="autosave-status" class="autosave-status" aria-live="polite"></p>
       </section>
 
       <section class="notes-section">
-        <input id="search" type="search" placeholder="Search notes…" autocomplete="off" />
-        <ul id="notes"></ul>
+        <div class="search-wrap">
+          <span class="search-icon" aria-hidden="true">🔍</span>
+          <input id="search" type="search" placeholder="Search notes…" autocomplete="off" />
+        </div>
+        <ul id="notes" class="notes"></ul>
         <p id="empty" class="empty">No notes yet. Record your first one above.</p>
       </section>
     </main>

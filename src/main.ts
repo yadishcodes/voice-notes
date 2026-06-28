@@ -27,6 +27,7 @@ const $ = <T extends HTMLElement>(sel: string): T => {
 };
 
 const recordBtn = $<HTMLButtonElement>("#record");
+const recordLabel = $<HTMLSpanElement>(".record-label");
 const transcriptEl = $<HTMLDivElement>("#transcript");
 const saveBtn = $<HTMLButtonElement>("#save");
 const clearBtn = $<HTMLButtonElement>("#clear");
@@ -64,12 +65,14 @@ function renderTranscript(): void {
   clearBtn.disabled = text === "";
 }
 
-function setStatus(msg: string): void {
+function setStatus(msg: string, isError = false): void {
   statusEl.textContent = msg;
+  statusEl.classList.toggle("error", isError);
 }
 
-function setAutosaveStatus(msg: string): void {
+function setAutosaveStatus(msg: string, isError = false): void {
   autosaveStatus.textContent = msg;
+  autosaveStatus.classList.toggle("error", isError);
 }
 
 function markDirty(): void {
@@ -89,20 +92,29 @@ function startListening(): void {
       renderTranscript();
     },
     onError: (message) => {
-      setStatus(`Mic error: ${message}`);
+      setStatus(`Mic error: ${message}`, true);
       stopListening();
     },
     onEnd: () => {
-      if (listening) toggleRecording();
+      // Chrome fires onend after a silence pause even with continuous=true.
+      // If the user hasn't pressed Stop (listening still true), resume so a
+      // long dictation isn't silently cut off mid-thought.
+      if (listening) {
+        try {
+          recognizer?.start();
+        } catch {
+          stopListening();
+        }
+      }
     },
   });
   if (!recognizer) {
-    setStatus("Speech recognition unavailable in this browser.");
+    setStatus("Speech recognition unavailable in this browser.", true);
     return;
   }
   recognizer.start();
   listening = true;
-  recordBtn.textContent = "■ Stop";
+  recordLabel.textContent = "Stop";
   recordBtn.classList.add("recording");
   setStatus("Listening…");
 }
@@ -115,7 +127,7 @@ function stopListening(): void {
   }
   recognizer = null;
   listening = false;
-  recordBtn.textContent = "● Record";
+  recordLabel.textContent = "Record";
   recordBtn.classList.remove("recording");
   setStatus("");
 }
@@ -140,6 +152,7 @@ function saveDraft(): void {
       err instanceof StorageWriteError
         ? "Couldn't save — browser storage is full. Export and delete some notes."
         : "Couldn't save this note.",
+      true,
     );
     return;
   }
@@ -165,7 +178,7 @@ function downloadMarkdown(): void {
     dirty = false;
     setStatus("Exported to your downloads.");
   } catch {
-    setStatus("Export failed.");
+    setStatus("Export failed.", true);
   }
 }
 
@@ -173,7 +186,9 @@ async function importMarkdown(file: File): Promise<void> {
   try {
     const parsed = markdownToNotes(await file.text(), parseDeps);
     const { added, updated } = store.merge(parsed);
-    if (added > 0) markDirty();
+    // Mark dirty for update-only imports too, or auto-save/the unload guard
+    // would let the imported edits go unwritten.
+    if (added > 0 || updated > 0) markDirty();
     render();
     setStatus(`Imported: ${added} new, ${updated} updated.`);
   } catch (err) {
@@ -181,6 +196,7 @@ async function importMarkdown(file: File): Promise<void> {
       err instanceof StorageWriteError
         ? "Import failed — browser storage is full."
         : "Import failed — couldn't read that file.",
+      true,
     );
   }
 }
@@ -196,8 +212,11 @@ function clearTimer(): void {
 async function autoSaveNow(force = false): Promise<void> {
   if (!autosaveHandle || (!dirty && !force)) return;
   if (!(await ensurePermission(autosaveHandle))) {
-    setAutosaveStatus("Auto-save paused — file permission was denied.");
+    // Re-granting file permission needs a user gesture, so surface the same
+    // Resume affordance the startup path uses rather than dying silently.
+    setAutosaveStatus("Auto-save paused — click Resume to grant file access again.", true);
     clearTimer();
+    resumeBtn.hidden = false;
     return;
   }
   try {
@@ -206,8 +225,11 @@ async function autoSaveNow(force = false): Promise<void> {
     // File may have been moved/deleted or the disk is full. Don't clear `dirty`
     // so the next tick (or a manual Export) retries; surface the failure.
     setAutosaveStatus(
-      `Auto-save to ${autosaveHandle.name} failed — re-pick the file or use Export.`,
+      `Auto-save to ${autosaveHandle.name} failed — click Resume or use Export.`,
+      true,
     );
+    clearTimer();
+    resumeBtn.hidden = false;
     return;
   }
   dirty = false;
@@ -225,12 +247,17 @@ async function enableAutoSave(intervalMs: number): Promise<void> {
   if (!autosaveHandle) {
     autosaveHandle = await pickFile("voice-notes.md");
     if (!autosaveHandle) {
+      // User dismissed the picker: reset to Off everywhere, including the
+      // persisted preference, so a reload doesn't claim auto-save is on.
       intervalSelect.value = "0";
+      localStorage.setItem(INTERVAL_KEY, "0");
       setAutosaveStatus("Cancelled — no file chosen.");
       return;
     }
     await rememberHandle(autosaveHandle);
   }
+  // Persist the interval only once auto-save is actually armed.
+  localStorage.setItem(INTERVAL_KEY, String(intervalMs));
   await autoSaveNow(true); // write immediately so the file isn't empty
   scheduleAutoSave(intervalMs);
   resumeBtn.hidden = true;
@@ -292,12 +319,13 @@ importInput.addEventListener("change", () => {
 });
 intervalSelect.addEventListener("change", () => {
   const ms = Number(intervalSelect.value);
-  localStorage.setItem(INTERVAL_KEY, String(ms));
   if (ms <= 0) {
+    localStorage.setItem(INTERVAL_KEY, "0");
     clearTimer();
     setAutosaveStatus("Auto-save off.");
     return;
   }
+  // enableAutoSave persists the interval only after a file is chosen.
   void enableAutoSave(ms);
 });
 resumeBtn.addEventListener("click", () => {
